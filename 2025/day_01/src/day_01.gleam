@@ -14,6 +14,21 @@ pub fn main() {
   echo part_two
 }
 
+pub fn parse_moves(input: String) -> List(Int) {
+  input
+  |> string.split(on: "\n")
+  |> list.filter(fn(x) { !string.is_empty(x) })
+  |> list.map(fn(line) {
+    let assert Ok(#(direction, number_str)) = string.pop_grapheme(line)
+    let assert Ok(amount) = int.parse(number_str)
+    case direction {
+      "R" -> amount
+      "L" -> -amount
+      _ -> panic as "Unexpected direction letter"
+    }
+  })
+}
+
 pub fn count_landings(moves: List(Int)) -> Int {
   let inital_state = #(50, 0)
 
@@ -59,21 +74,6 @@ pub fn count_crossings(moves: List(Int)) -> Int {
     })
 
   total_clicks
-}
-
-pub fn parse_moves(input: String) -> List(Int) {
-  input
-  |> string.split(on: "\n")
-  |> list.filter(fn(x) { !string.is_empty(x) })
-  |> list.map(fn(line) {
-    let assert Ok(#(direction, number_str)) = string.pop_grapheme(line)
-    let assert Ok(amount) = int.parse(number_str)
-    case direction {
-      "R" -> amount
-      "L" -> -amount
-      _ -> panic as "Unexpected direction letter"
-    }
-  })
 }
 
 // Helper: Standard mathematical modulo that handles negatives
