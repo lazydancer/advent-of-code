@@ -1,29 +1,40 @@
 #!/usr/bin/env python3
-"""AoC 2026 day 1, part 1: the same network again, rebuilt as residual blocks.
+"""AoC 2026 day 1, both parts: the same network again, rebuilt as residual blocks.
 
-There is one residual stream of 2V + 3 slots: V counts, V scratch slots for
-the max tree, and 3 answer slots. Every block reads the stream, runs one ReLU
-layer, and adds its result back:
+There is one residual stream of 3V + 6 slots: V counts, V part-2 scores, V
+scratch slots for the max tree, and 6 answer slots (three IDs per part).
+Every block reads the stream, runs one ReLU layer, and adds its result back:
 
     x = x + W_out @ relu(W_in @ x + b)
 
 Anything a block doesn't write passes through the skip connection unchanged,
-so nothing is carried by hand. Each of the three rounds has:
+so nothing is carried by hand.
 
-  copy   scratch_j += relu(c_j - scratch_j) - relu(scratch_j - c_j)
-         (sets the scratch to the current counts, even when they are negative)
+The first block writes the part-2 scores, while the counts are still whole:
+
+  score  score_j += (BIG - 1) * relu(c_j) - BIG * relu(c_j - 1)
+         which is BIG - c_j for an ID in the list and 0 for one that isn't,
+         so the largest score is the least common ID that actually appears
+
+Then six rounds, three on the counts (part 1) and three on the scores
+(part 2). Each round has:
+
+  copy   scratch_j += relu(v_j - scratch_j) - relu(scratch_j - v_j)
+         (sets the scratch to the round's values, even when they are negative)
   tree   one block per level, in place: slot_b += relu(slot_a - slot_b),
          so slot_b becomes max(a, b); after 7 levels one slot holds the peak
-  step   winner_j = relu(c_j - peak + 1) - relu(c_j - peak), and the same
-         block writes c_j -= BIG * winner_j (knock out) and
+  step   winner_j = relu(v_j - peak + 1) - relu(v_j - peak), and the same
+         block writes v_j -= BIG * winner_j (knock out) and
          id_r += sum_j j * winner_j (read the ID)
 
-Then an output head: log of the three IDs, summed with weights 1, 1, 1, then exp.
+Then an output head: log of the six IDs, summed three at a time with weights
+1, 1, 1, then exp, giving both answers.
 """
 import math
 import sys
 
 EXAMPLE = [57, 57, 55, 57, 76, 78, 57, 45, 43, 78, 43, 76, 43, 78, 57, 45, 57, 76, 43, 43, 76]
+EXAMPLE_ANSWERS = [186276, 193050]
 
 
 class Block:
@@ -52,16 +63,25 @@ class Block:
 
 def build(n_items, size):
     big = float(n_items + 1)
-    width = 2 * size + 3
+    width = 3 * size + 6
     C = list(range(size))
-    S = list(range(size, 2 * size))
-    IDS = [2 * size, 2 * size + 1, 2 * size + 2]
+    P = list(range(size, 2 * size))
+    S = list(range(2 * size, 3 * size))
+    IDS = list(range(3 * size, 3 * size + 6))
     blocks, step_blocks = [], []
 
-    for r in range(3):
-        B = Block(width)                                   # copy the counts into the scratch slots
-        for c, s in zip(C, S):
-            up, down = B.unit({c: 1.0, s: -1.0}), B.unit({s: 1.0, c: -1.0})
+    B = Block(width)                                       # part-2 scores from the untouched counts
+    for c, p in zip(C, P):
+        B.write(p, B.unit({c: 1.0}), big - 1.0)
+        B.write(p, B.unit({c: 1.0}, -1.0), -big)
+    blocks.append(B.done())
+
+    for r in range(6):
+        V = C if r < 3 else P                              # rounds 0-2 rank counts, 3-5 rank scores
+
+        B = Block(width)                                   # copy the values into the scratch slots
+        for v, s in zip(V, S):
+            up, down = B.unit({v: 1.0, s: -1.0}), B.unit({s: 1.0, v: -1.0})
             B.write(s, up, 1.0)
             B.write(s, down, -1.0)
         blocks.append(B.done())
@@ -76,16 +96,17 @@ def build(n_items, size):
         peak = slots[0]
 
         B = Block(width)                                   # step, knock out and read, in one block
-        for j, c in enumerate(C):
-            p, q = B.unit({c: 1.0, peak: -1.0}, 1.0), B.unit({c: 1.0, peak: -1.0})
+        for j, v in enumerate(V):
+            p, q = B.unit({v: 1.0, peak: -1.0}, 1.0), B.unit({v: 1.0, peak: -1.0})
             for unit, sign in ((p, 1.0), (q, -1.0)):
-                B.write(c, unit, -big * sign)
+                B.write(v, unit, -big * sign)
                 B.write(IDS[r], unit, j * sign)
         step_blocks.append(len(blocks))
         blocks.append(B.done())
 
-    head = [([[1.0 if s == i else 0.0 for s in range(width)] for i in IDS], [0.0] * 3, 'log'),
-            ([[1.0, 1.0, 1.0]], [0.0], 'exp')]
+    head = [([[1.0 if s == i else 0.0 for s in range(width)] for i in IDS], [0.0] * 6, 'log'),
+            ([[1.0, 1.0, 1.0, 0.0, 0.0, 0.0],
+              [0.0, 0.0, 0.0, 1.0, 1.0, 1.0]], [0.0] * 2, 'exp')]
     return blocks, head, step_blocks
 
 
@@ -106,12 +127,12 @@ def solve(ids):
     X = [[1.0 if j == i else 0.0 for j in range(size)] for i in ids]
     counts = [sum(row[j] for row in X) for j in range(size)]
     blocks, head, step_blocks = build(len(ids), size)
-    out, hidden = forward(blocks, head, counts + [0.0] * (size + 3))
+    out, hidden = forward(blocks, head, counts + [0.0] * (2 * size + 6))
     for k in step_blocks:                                  # the tie guard reads the step units
         h = hidden[k]
         if sum(h[0::2]) - sum(h[1::2]) != 1:
-            raise ValueError('two IDs tie for a top-three place; the puzzle does not say how to break it')
-    return round(out[0]), blocks, head
+            raise ValueError('no single winner for a top-three place (a tie, or fewer than three distinct IDs)')
+    return [round(v) for v in out], blocks, head
 
 
 def stats(blocks, head):
@@ -125,6 +146,10 @@ def stats(blocks, head):
 
 if __name__ == '__main__':
     ids = EXAMPLE if len(sys.argv) < 2 else [int(t) for t in open(sys.argv[1]).read().split()]
-    answer, blocks, head = solve(ids)
-    print('answer:', answer)
+    answers, blocks, head = solve(ids)
+    print('part 1:', answers[0])
+    print('part 2:', answers[1])
     print('blocks, parameters, non-zero weights:', stats(blocks, head))
+    if ids is EXAMPLE:
+        assert answers == EXAMPLE_ANSWERS, answers
+        print('matches the example answers', EXAMPLE_ANSWERS)
